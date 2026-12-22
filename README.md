@@ -12,6 +12,42 @@ It does not run agents, read provider conversations, consume AI tokens, or guess
 
 _Screenshot: synthetic demonstration only, not a real workspace._
 
+## Quick start with your Dot (copy & paste)
+
+> [!TIP]
+> If you use ChatGPT Dots or another computer-enabled AI assistant, paste this prompt into your own assistant. It must have permission to access your computer and selected repositories. The dashboard reads real local receipts; it cannot automatically inspect private conversations, agent context, or limits.
+
+<details open>
+<summary><strong>🇷🇺 Готовый промпт для Dots</strong></summary>
+
+```text
+Установи и настрой Shindo Control Lite из репозитория
+https://github.com/KepiDev/shindo-control-lite на моём компьютере.
+
+1. Изучи README и исходники, проверь зависимости, установи и запусти панель.
+2. Изучи мои текущие проекты и рабочие процессы. Адаптируй workflow, статусы задач, приоритеты, блокировки и Inbox под меня.
+3. Настрой автоматическое обновление данных через локальные JSONL-отчёты агентов и интеграцию с Markdown-документацией и Git. Показывай только реальные данные, не выдумывай проценты или активность.
+4. Оптимизируй синхронизацию без лишнего расхода AI-лимитов. Не переносить чужие приватные данные или токены.
+5. Проверь работоспособность, запусти тесты и открой готовую панель.
+
+Работай автономно. Цель: персональный центр управления моими проектами и AI-агентами, который не нужно обновлять вручную.
+```
+
+</details>
+
+<details>
+<summary><strong>🇬🇧 English prompt</strong></summary>
+
+```text
+Install and configure Shindo Control Lite from https://github.com/KepiDev/shindo-control-lite on my computer. Read the README and source, verify requirements, install and launch it. Inspect only my authorized projects and adapt the workflow, statuses, priorities, blockers and Inbox. Set up local JSONL agent receipts and authorized Markdown/Git metadata, using actual evidence only. Minimize redundant AI polling and never copy anyone else's private information, credentials or tokens. Run the tests and open the working dashboard. Work autonomously; the goal is a personalized control center that does not require manual data entry.
+```
+
+</details>
+
+The assistant should use only the workspace you authorize. Keep the service loopback-only, do not mix demo data into real receipts, and mark unavailable provider telemetry as unknown.
+
+---
+
 ## Quick start (Windows)
 
 Requirements: Python 3.11+ (the standard library only) and a modern browser. Git is optional for local repository metadata. Tested on Windows with Python 3.14; portable Python entrypoints are supplied for other systems, but those platforms have not been independently verified.
