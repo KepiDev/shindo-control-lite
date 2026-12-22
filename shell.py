@@ -60,6 +60,7 @@ def shell_html(snapshot,offline=False):
 <script id="snapshot-data" type="application/json">{safe_json(payload(snapshot))}</script><script>{script()}</script></body></html>"""
 
 def shell_handler(ref):
+    encoded={}
     class AppRequest(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.headers.get('Host')!=f'127.0.0.1:{self.server.server_port}':
@@ -72,11 +73,25 @@ def shell_handler(ref):
             if url.scheme or url.netloc:
                 self.send_error(404)
                 return
+            etag=None
+            if url.path in ('/','/snapshot') and ref.get('refresh'):
+                ref['refresh']()
             if url.path=='/':
                 data=shell_html(ref['snapshot']).encode()
                 kind='text/html; charset=utf-8'
             elif url.path=='/snapshot':
-                data=safe_json(payload(ref['snapshot'])).encode()
+                snapshot=ref['snapshot']
+                if not encoded or encoded['snapshot'] is not snapshot:
+                    body=safe_json(payload(snapshot)).encode()
+                    encoded.update(snapshot=snapshot,body=body,
+                                   etag='"'+hashlib.sha256(body).hexdigest()+'"')
+                data,etag=encoded['body'],encoded['etag']
+                if self.headers.get('If-None-Match')==etag:
+                    self.send_response(304)
+                    self.send_header('ETag',etag)
+                    self.send_header('Cache-Control','no-store')
+                    self.end_headers()
+                    return
                 kind='application/json; charset=utf-8'
             elif url.path=='/favicon.ico':
                 self.send_response(204)
@@ -87,6 +102,7 @@ def shell_handler(ref):
                 return
             self.send_response(200)
             self.send_header('Content-Type',kind)
+            if etag: self.send_header('ETag',etag)
             self.send_header('Content-Security-Policy',csp())
             self.send_header('Cache-Control','no-store')
             self.send_header('X-Content-Type-Options','nosniff')

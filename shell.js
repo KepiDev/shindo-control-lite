@@ -39,7 +39,7 @@ const fresh=(v,limit)=>staleAge(v)<=limit;
 const storeKey='shindo.shell.v1';
 let saved={}; try{saved=JSON.parse(localStorage.getItem(storeKey)||'{}')||{}}catch{}
 const state={view:'overview',tab:'open',project:'',filter:'',sort:'priority',timelineWindow:'all',timelineScope:'material',
-  collapsed:{completed:true},compact:false,slim:false,selected:null,inspector:false,inboxPanel:true,simple:true,notify:{},agentOverview:'current',agentResource:'all',directionFilters:{},...saved};
+  collapsed:{completed:true},compact:false,slim:false,selected:null,inspector:false,inboxPanel:true,simple:true,notify:{},agentOverview:'current',agentResource:'all',directionFilters:{},errorTab:'open',...saved};
 if(typeof saved.simple==='undefined'){state.selected=null;state.inspector=false;}
 if(!Object.hasOwn(views,state.view))state.view='overview';
 state.notify=state.notify&&typeof state.notify==='object'?state.notify:{};
@@ -47,7 +47,8 @@ state.collapsed={completed:true,...(state.collapsed||{})};
 const url=new URL(location.href);
 if(url.searchParams.has('view')&&Object.hasOwn(views,url.searchParams.get('view')))state.view=url.searchParams.get('view');
 const save=()=>{try{localStorage.setItem(storeKey,JSON.stringify(state));}catch{}};
-let rowSet=[], pItems=[], pFocus=0, syncState='', activity=0, busy=false, freshSeq=0, lastPoll=null;
+let rowSet=[], pItems=[], pFocus=0, syncState='', activity=0, busy=false, freshSeq=0, lastPoll=null, snapshotTag=null;
+const SNAPSHOT_INTERVAL_MS=2500;
 const taskId=t=>'t:'+t.project+'/'+t.task;
 const decId=d=>'d:'+d.project+'/'+d.task+'/'+d.id+'/'+d.since;
 const errorId=r=>'e:'+r.source+'/'+r.event_id;
@@ -80,6 +81,8 @@ const currentError=()=>(data.errors||[]).find(x=>errorId(x)===state.selected);
 const currentEvent=()=>(data.timeline||[]).find(x=>eventId(x)===state.selected);
 const progress=(t)=>{
  if(Number.isInteger(t.pct)&&t.pct>=0&&t.pct<=100&&['MEASURED','REPORTED'].includes(t.basis))return [t.pct,t.basis];
+ const explicit=t.estimate;
+ if(explicit?.basis==='ESTIMATED'&&Number.isInteger(explicit.pct)&&explicit.pct>=0&&explicit.pct<=100)return [explicit.pct,'ESTIMATED'];
  return [null,'UNKNOWN'];
 };
 function local(d){return state.notify[decId(d)]||{};}
@@ -118,7 +121,7 @@ function topbar(initial){
 function footer(){
  const rc=data.operator?.release||{};
  const local=data.local||{}, health=(data.operator?.channels||[]).find(r=>r.key==='receipts')?.health||'UNKNOWN';
- $('statusbar').innerHTML='<div class="status-group"><span class="statusbit"><i class="live-dot '+(health==='FRESH'?'':'stale')+'"></i>'+(offline?'Локальный снимок':'Локально')+'</span><span class="media" title="Локальные квитанции JSONL, не поток Dots">JSONL: '+e(health)+'</span><span class="media">Git: '+localAt(local.captured_at)+'</span></div><div class="status-group"><span class="media" title="Локальный отчёт Release Control">Release: '+localAt(rc.at)+'</span><span title="Последний успешный импорт JSONL">Импорт: '+localAt(data.sync?.at)+'</span><span class="media" id="poll-health" title="Этот браузер читает локальный /snapshot каждые 15 секунд; пользовательский отчёт об агенте не является live">'+(offline?'Снимок':syncState==='Нет связи'?'Опрос: нет связи':lastPoll?'Опрос: '+localAt(lastPoll):'Опрос: ожидается')+'</span><span class="media">J K · Esc</span></div>';
+ $('statusbar').innerHTML='<div class="status-group"><span class="statusbit"><i class="live-dot '+(health==='FRESH'?'':'stale')+'"></i>'+(offline?'Локальный снимок':'Локально')+'</span><span class="media" title="Локальные квитанции JSONL, не поток Dots">JSONL: '+e(health)+'</span><span class="media">Git: '+localAt(local.captured_at)+'</span></div><div class="status-group"><span class="media" title="Локальный отчёт Release Control">Release: '+localAt(rc.at)+'</span><span title="Последний успешный импорт JSONL">Импорт: '+localAt(data.sync?.at)+'</span><span class="media" id="poll-health" title="Этот браузер читает локальный /snapshot примерно каждые 2,5 секунды в видимой вкладке; пользовательский отчёт об агенте не является live">'+(offline?'Снимок':syncState==='Нет связи'?'Опрос: нет связи':lastPoll?'Опрос: '+localAt(lastPoll):'Опрос: ожидается')+'</span><span class="media">J K · Esc</span></div>';
 }
 const heading=(name,sub,tools='')=>'<div class="heading"><div><div class="eyebrow">Рабочая область</div><h1>'+e(name)+'</h1><p>'+e(sub)+'</p></div><div class="toolrow">'+tools+'</div></div>';
 const empty=(title,desc='')=>'<div class="empty inline">'+ico('blank')+'<strong>'+e(title)+'</strong>'+(desc?'<p>'+e(desc)+'</p>':'')+'</div>';
@@ -130,7 +133,7 @@ function pretty(t){
 }
 function pct(t){
  const [p,b]=progress(t);
- return '<span class="pct" title="'+(b==='ESTIMATED'?'Примерная оценка из чата, не замер':e(b))+'">'+(p===null?'—':p+'%'+(b==='ESTIMATED'?'<em> ≈</em>':''))+(p===null?'':'<progress max="100" value="'+p+'" aria-label="Прогресс"></progress>')+'</span>';
+ return '<span class="pct" title="'+(b==='ESTIMATED'?e(t.estimate?'Оценка, не замер · '+t.estimate.source+' · '+localAt(t.estimate.at):'Архивная оценка из чата, не замер'):e(b))+'">'+(p===null?'—':p+'%'+(b==='ESTIMATED'?'<em> ≈</em>':''))+(p===null?'':'<progress max="100" value="'+p+'" aria-label="Прогресс"></progress>')+'</span>';
 }
 function grouped(rows){
  const order=['running','blocked','waiting','planned','unknown','completed'];
@@ -195,13 +198,26 @@ function blockers(){
  (rows.length?rows.map(b=>selectButton('b:'+b.project+'/'+b.task+'/'+b.id,'listrow',
   dot('bad')+'<span><strong>'+e(taskName(b.project,b.task))+'</strong><p>'+text(b.reason)+' · '+text(b.owner,'—')+'</p></span><span class="minor">'+localAt(b.since)+'</span>')).join(''):empty('Блокировок не видно'));
 }
+const wasResolved=r=>r.state==='RESOLVED';
+const oldError=r=>!fresh(r.at,1800000);
 function errors(){
- const rows=(data.errors||[]).filter(relevant);
- return heading('Ошибки','Короткая причина, технические детали и безопасная выдержка.')+
- (rows.length?rows.map(r=>selectButton(errorId(r),'listrow',dot(r.data.severity==='CRITICAL'?'bad':'wait')+'<span><strong>'+text(r.data.simple)+'</strong><p>'+text(r.data.component,'')+' · '+e(taskName(r.project,r.task))+'</p></span><span class="minor">'+localAt(r.at)+'</span>')).join(''):empty('Подтверждённых ошибок нет'));
+ const all=(data.errors||[]).filter(relevant);
+ const groups={open:all.filter(r=>!wasResolved(r)),resolved:all.filter(wasResolved)};
+ const active=state.errorTab==='resolved'?'resolved':'open';
+ const rows=groups[active];
+ return heading('Ошибки','Записи из отчётов. Возраст не закрывает ошибку и не подтверждает, что она всё ещё происходит.')+
+ '<div class="direction-tabs" aria-label="Состояние ошибок">'+Object.entries({open:'Открытые',resolved:'Закрытые'}).map(([k,label])=>
+ '<button type="button" class="direction-filter" data-go="error-tab:'+k+'" aria-pressed="'+(k===active)+'">'+label+' · '+groups[k].length+'</button>').join('')+'</div>'+
+ (rows.length?rows.map(r=>selectButton(errorId(r),'listrow',dot(wasResolved(r)||oldError(r)?'':r.data.severity==='CRITICAL'?'bad':'wait')+
+ '<span><strong>'+text(r.data.simple)+'</strong><p>'+e(taskName(r.project,r.task))+' · '+
+ (wasResolved(r)?'Закрыто по отчёту':oldError(r)?'Старая открытая запись':'Открытая запись')+
+ '</p></span><span class="minor">'+localAt(wasResolved(r)?r.resolution?.at:r.at)+'</span>')).join(''):
+ empty(active==='open'?'Открытых записей нет':'Закрытых записей нет'));
 }
 function change(r){
  const x=r.data||{};
+ if(r.kind==='error_resolution')return 'Отчёт о закрытии ошибки: '+x.reason;
+ if(r.kind==='estimate')return 'Оценка '+x.estimate_pct+'%: '+x.reason;
  if(x.closed)return x.reason||('Закрыта запись: '+(x.id||'—'));
  return x.message||x.reason||x.last||x.title||x.simple||r.kind;
 }
@@ -209,7 +225,7 @@ function material(rows){
  const seen=new Map(), list=[];
  for(const r of rows.slice().reverse()){
   if(r.kind==='activity'&&!(Number(r.data?.count)>0&&['MEASURED','REPORTED'].includes(r.basis)))continue;
-  if(['task','inbox','blocker'].includes(r.kind)){
+  if(['task','inbox','blocker','estimate'].includes(r.kind)){
    const k=[r.project,r.task,r.kind,r.data?.id].join('/'), x=JSON.stringify(r.data);
    if(seen.get(k)===x)continue; seen.set(k,x);
   }
@@ -425,7 +441,9 @@ function boardRow(t,sub=false){
   '</strong><p>'+text(summary,'Этап не указан')+'</p>'+
   (t.next?'<p class="direction-next">Дальше: '+e(t.next)+'</p>':'')+
   '<small>'+text(t.source,'источник не указан')+' · '+e(basis)+' · '+e(agentAge(t.at))+'</small></span>'+
-  '<span class="direction-state">'+e(boardLabels[k])+'</span>');
+  '<span class="direction-state">'+e(boardLabels[k])+
+  (t.estimate&&progress(t)[1]==='ESTIMATED'?'<br><small title="'+e(t.estimate.source+' · '+localAt(t.estimate.at))+'">≈'+e(t.estimate.pct)+'% · оценка</small>':'')+
+  '</span>');
 }
 function boardNow(){
  const running=agentRowsNow().filter(a=>a.group==='running');
@@ -555,10 +573,12 @@ function taskInspector(t){
  (t.duration_s!=null?fact('Длительность',e(Math.floor(t.duration_s/60))+' мин'):'')+'</dl>'+
  section('Последнее действие','<p>'+text(t.activity_last||t.last,'Квитанции не содержат действий')+'</p>')+
  section('Следующий шаг','<p>'+text(next,'Следующий шаг не указан')+'</p>')+
+ (t.estimate?section('Оценка, не замер','<p>≈'+e(t.estimate.pct)+'% · '+text(t.estimate.reason)+'</p><p>'+
+   text(t.estimate.source)+' · '+localAt(t.estimate.at)+' · ESTIMATED</p>'):'')+
  section('Зависимости и подзадачи',deps.length?'<ul>'+deps.map(d=>'<li>'+e(d)+'</li>').join('')+'</ul><p>Подзадачи отдельно не зарегистрированы.</p>':'<p>В квитанциях не указаны.</p>')+
  (counters.length?section('Счётчики квитанций','<ul>'+counters.map(([k,n])=>'<li>'+e(k.replaceAll('_',' '))+': '+e(n)+'</li>').join('')+'</ul>'):'')+
  section('История',events.length?'<ol>'+events.map(r=>'<li><small>'+localAt(r.at)+'</small> · '+e(change(r))+'</li>').join('')+'</ol>':'<p>История отсутствует.</p>')+
- section('Логи и ошибки', errors.length?errors.map(r=>button(r.data.simple,'select:'+errorId(r),'error','plain-link')).join(''):'<p>Только санитизированные квитанции. Сырые журналы не читаются.</p>')+
+ section('Логи и ошибки', errors.length?errors.map(r=>button((wasResolved(r)?'Закрыто: ':oldError(r)?'История: ':'')+r.data.simple,'select:'+errorId(r),'error','plain-link')).join(''):'<p>Только санитизированные квитанции. Сырые журналы не читаются.</p>')+
  section('Источник и доказательство','<p>'+text(t.activity_source||t.source)+' · '+text(t.basis)+' · '+(certain(t)?'свежая квитанция':'устарела или не подтверждена')+'</p>'+
  (t.model?'<p>Модель: '+e(t.model)+'</p>':'')+(t.result?'<p class="mono">'+e(t.result)+'</p>':'<p>Артефакт в квитанции не указан.</p>'))+'</div>';
 }
@@ -587,11 +607,14 @@ function decisionInspector(d){
  log.map(r=>'<li><small>'+localAt(r.at)+'</small> · '+e(r.label)+' <small>(только браузер)</small></li>').join('')+'</ol>':'<p>Нет событий.</p>'))+'</div>';
 }
 function errorInspector(r){
- const x=r.data;
+ const x=r.data, done=r.resolution;
  return inspectHead('Ошибка')+'<div class="pane-content"><h2>'+text(x.simple)+'</h2><p class="subhead">'+text(x.component,'')+' · '+localAt(r.at)+'</p>'+
- section('Следующий шаг','<p>'+text(x.next)+'</p>')+section('Технические детали','<p>'+text(x.technical)+'</p>')+
+ (done?section('Закрыто по отчёту','<p>'+text(done.reason)+'</p><p>'+e(done.source)+' · '+e(done.basis)+' · '+localAt(done.at)+'</p>'):
+ section('Открытая запись','<p>'+(oldError(r)?'Исторический сигнал; текущая ошибка не подтверждена. Нет отдельного отчёта о закрытии.':'Нет отдельного отчёта о закрытии.')+'</p>'))+
+ (done?(x.next?section('Следующий шаг на момент ошибки','<p>'+text(x.next)+'</p>'):''):section('Следующий шаг','<p>'+text(x.next)+'</p>'))+
+ section('Технические детали','<p>'+text(x.technical)+'</p>')+
  section('Санитизированная выдержка',x.excerpt?'<pre>'+e(x.excerpt)+'</pre>':'<p>Безопасная выдержка не приложена.</p>')+
- section('Источник','<p>'+e(r.source)+' · '+e(r.basis)+'</p>')+'</div>';
+ section('Источник оригинала','<p>'+e(r.source)+' · '+e(r.basis)+'</p>')+'</div>';
 }
 function eventInspector(r){
  return inspectHead('Событие')+'<div class="pane-content"><h2>'+e(change(r))+'</h2><p class="subhead">'+localAt(r.at)+' · '+e(r.source)+' · '+e(r.basis)+'</p>'+
@@ -705,6 +728,9 @@ function command(action){
   }
   if(action.startsWith('view:')){const v=action.slice(5);if(Object.hasOwn(views,v))route(v);return;}
  if(action.startsWith('filter:')){state.filter=action.slice(7);state.project='';route('processes');return;}
+ if(action==='error-tab:open'||action==='error-tab:resolved'){
+  state.errorTab=action.slice(10);save();draw();return;
+ }
  if(action.startsWith('tab:')){state.tab=action.slice(4);state.selected=null;state.inspector=false;save();draw({reset:true,detail:true});return;}
  if(action.startsWith('task:')){pick(action.slice(5),{jump:true});return;}
  if(action.startsWith('select:')){pick(action.slice(7));return;}
@@ -743,10 +769,16 @@ async function sync(force=false){
  if(document.hidden&&!force||busy||(!force&&editing()))return;
  busy=true;const stamp=activity;if(force){syncState='Сверяю…';topbar(false);}
  try{
-  const response=await fetch('/snapshot',{mode:'same-origin',credentials:'same-origin',cache:'no-store'});
+  const headers=snapshotTag&&!force?{'If-None-Match':snapshotTag}:{};
+  const response=await fetch('/snapshot',{mode:'same-origin',credentials:'same-origin',cache:'no-store',headers});
+  if(response.status===304){
+   if(!force&&(stamp!==activity||editing()))return;
+   syncState='';lastPoll=new Date().toISOString();footer();return;
+  }
   if(!response.ok)throw Error('Local snapshot');
   const next=await response.json();
   if(!force&&(stamp!==activity||editing()))return;
+  snapshotTag=response.headers.get('ETag');
   const previous=new Set((data.timeline||[]).map(changedKey));
   const arrivals=(next.timeline||[]).filter(r=>r.project!=='observed-agents'&&!previous.has(changedKey(r)));
   if(arrivals.length)incoming=[...arrivals,...incoming].slice(0,20);
@@ -792,5 +824,8 @@ document.addEventListener('keydown',ev=>{
 });
 document.addEventListener('pointerdown',()=>{activity=Date.now();},true);
 draw({initial:true,detail:true});
-if(!offline)window.setInterval(()=>sync(),15000);
+if(!offline){
+ window.setInterval(()=>sync(),SNAPSHOT_INTERVAL_MS);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync();});
+}
 })();

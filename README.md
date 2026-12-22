@@ -178,6 +178,25 @@ Optional --weekly, --five-reset and --weekly-reset record other independently ob
 4. Группы работы задаются в config/directions.local.json; родитель задачи указывается через parent_task. Блок наблюдаемых агентов показывает подтверждённые отчёты, а не угадывает количество работающих процессов.
 5. Общий лимит Work/Codex записывается только вручную из фактически наблюдавшихся значений командой workspace_data.py quota. Неизвестные/устаревшие данные отмечены явно. Реальные конфигурации, квоты и отчёты не публикуются.
 
+### Fast local sync / Быстрое локальное обновление
+
+The visible modern dashboard checks local `/snapshot` approximately every 2.5 seconds. Unchanged snapshots use HTTP 304 with no body. A changed receipt feed, directions config, quota snapshot or external SQLite commit is picked up on the next active request. No background provider polling; inactive tabs and editing/selection avoid refresh, and the backend does no active work when the dashboard is closed. Ordinary age/Git/release caching is refreshed at approximately 15 seconds on request. Classic mode and TUI are unchanged by fast sync. This improves the display of **already recorded** evidence, not agent telemetry or quota refresh.
+
+Видимая вкладка проверяет локальный `/snapshot` примерно каждые 2,5 секунды. Неизменившийся ответ возвращается как HTTP 304 без тела. Новые локальные квитанции, настройки группировки, квота и внешние изменения SQLite подхватываются при следующем активном запросе. Скрытая вкладка, редактирование и выделение текста сохраняют защиту фокуса. Это не ускоряет получение данных от AI-провайдеров.
+
+### Explicit estimates and error resolutions / Оценки и закрытие ошибок
+
+To record a separate estimated percentage for an existing task, use `kind=estimate`, `basis=ESTIMATED`, integer `estimate_pct` from 0 to 100 and a nonempty reason. Measured or reported progress is not overwritten; estimates cannot create tasks or change execution state. An error is closed only by a matching `error_resolution` identifying the original source/event ID in the same project/task at or after the error timestamp, with `REPORTED` or `MEASURED` basis. Age does not close an error, and resolving an entry does not complete the task. The original remains in history.
+
+Пример — только вымышленные данные. Замените дату, идентификаторы и основание фактической квитанцией, импортируйте проверенный JSONL через `sc.cmd push <file>`. Для завершения ошибки должны совпадать проект, задача, исходные `source`/`event_id`, а дата закрытия не раньше исходной. Оценка не заменяет измерения, не меняет статус и не создаёт задачу.
+
+```json
+{"v":1,"source":"demo-review","event_id":"estimate-001","at":"2026-01-02T03:04:05Z","project":"demo-local","task":"build","kind":"estimate","basis":"ESTIMATED","data":{"estimate_pct":60,"reason":"Sample build is done; review remains."}}
+{"v":1,"source":"demo-review","event_id":"resolution-001","at":"2026-01-02T03:04:06Z","project":"demo-local","task":"build","kind":"error_resolution","basis":"REPORTED","data":{"error_source":"demo-source","error_event_id":"error-001","reason":"Reviewed sample fix."}}
+```
+
+Restart backend after updating to import these event kinds. No DB migration or history rewrites. Older versions do not understand these new kinds; preserve a compatible backup feed if rolling back. / После обновления перезапустите backend; миграция БД не нужна. Старый импортёр не понимает новые типы, поэтому при откате используйте резервную совместимую ленту, не удаляя историю.
+
 ## Security and limits
 
 - Loopback-only: the built-in HTTP server is intended for a trusted local machine, not the public internet. No authentication or multi-user access control is supplied. Do not expose it through a proxy, tunnel or public network.

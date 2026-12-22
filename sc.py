@@ -15,9 +15,11 @@ BASIS = {'MEASURED','REPORTED','ESTIMATED','UNKNOWN'}
 FIELDS = {
     'task': set('title status owner model pct progress_verified stage last next started_at dependencies result work_project work_task parent_task'.split()),
     'activity': {'metric','count','message','result'},
+    'estimate': {'estimate_pct','reason'},
     'blocker': {'id','reason','owner','next','closed'},
     'inbox': {'id','reason','owner','next','closed','outcome','deferred'},
     'error': {'simple','technical','severity','component','next','excerpt','sanitized'},
+    'error_resolution': {'error_source','error_event_id','reason'},
     'milestone': {'message','result','next'},
 }
 KEY = re.compile(r'[a-z0-9][a-z0-9_.-]{0,63}\Z')
@@ -68,7 +70,7 @@ def validate(r):
     if not isinstance(kind,str) or kind not in FIELDS or not isinstance(basis,str) or basis not in BASIS or not isinstance(d,dict) or not set(d)<=FIELDS[kind]:
         raise InputError('unknown event kind, basis or payload field')
     required={'task':('title','status'),'activity':('metric','count','message'),'blocker':('id',),'inbox':('id',),
-              'error':('simple',),'milestone':('message',)}
+              'error':('simple',),'error_resolution':('error_source','error_event_id','reason'),'milestone':('message',),'estimate':('estimate_pct','reason')}
     if any(k not in d for k in required[kind]):
         raise InputError('missing event field')
     if {'work_project','work_task'} & d.keys():
@@ -92,10 +94,19 @@ def validate(r):
         raise InputError('inbox outcome requires closed:true and supported outcome')
     if kind=='activity' and (type(d['count']) is not int or not 0<=d['count']<=1000000000 or not isinstance(d['metric'],str) or not KEY.fullmatch(d['metric'])):
         raise InputError('invalid activity metric')
+    if kind=='estimate' and (basis!='ESTIMATED' or r['project']=='observed-agents' or
+          type(d['estimate_pct']) is not int or not 0<=d['estimate_pct']<=100 or
+          not isinstance(d['reason'],str) or not d['reason'].strip()):
+        raise InputError('estimate requires only an estimated product percentage and its reason')
     if 'pct' in d and (type(d['pct']) is not int or not 0<=d['pct']<=100):
         raise InputError('invalid percentage')
     if 'pct' in d and (basis not in ('MEASURED','REPORTED') or d.get('progress_verified') is not True):
         d.pop('pct')
+    if kind=='error_resolution' and (basis not in ('REPORTED','MEASURED') or
+          any(not isinstance(d[k],str) or not KEY.fullmatch(d[k]) for k in ('error_source','error_event_id')) or
+          not isinstance(d['reason'],str) or not d['reason'].strip() or
+          (d['error_source'],d['error_event_id'])==(r['source'],r['event_id'])):
+        raise InputError('resolution requires a verified different error ID and nonempty reason')
     if 'excerpt' in d and d.get('sanitized') is not True:
         raise InputError('raw errors are not accepted: sanitized:true required')
     if 'severity' in d and d['severity'] not in ('INFO','WARN','ERROR','CRITICAL'):
@@ -103,7 +114,7 @@ def validate(r):
     if 'started_at' in d:
         d['started_at']=iso(moment(d['started_at']))
     for k in d:
-        if k in ('count','pct'): continue
+        if k in ('count','pct','estimate_pct'): continue
         if k in ('closed','sanitized','progress_verified','deferred'):
             if type(d[k]) is not bool: raise InputError('flag must be boolean')
         elif k=='dependencies':
@@ -168,14 +179,34 @@ def config_local(c,key):
 def elapsed(t,stamp):
     return max(0,int((t-moment(stamp)).total_seconds())) if stamp else None
 
+def model_errors(timeline):
+    originals={(r['source'],r['event_id']):r for r in timeline if r['kind']=='error'}
+    resolutions={}
+    for r in timeline:
+        if r['kind']!='error_resolution' or r['basis'] not in ('REPORTED','MEASURED'):
+            continue
+        d=r['data']
+        key=(d['error_source'],d['error_event_id'])
+        original=originals.get(key)
+        if original and (original['project'],original['task'])==(r['project'],r['task']) and original['at']<=r['at']:
+            resolutions[key]={k:r[k] for k in ('source','event_id','basis','at')}|{'reason':d['reason']}
+    return [{**r,'state':'RESOLVED' if key in resolutions else 'OPEN','resolution':resolutions.get(key)}
+            for key,r in reversed(originals.items())]
+
+
 def model(c,t=None):
     t=t or now()
     timeline=[json.loads(r[0]) for r in c.execute('SELECT body FROM events ORDER BY stamp,source,id')]
-    tasks,counts,blockers,inbox,first,origins={},{},{},{},{},{}
+    tasks,counts,blockers,inbox,first,origins,estimates={},{},{},{},{},{},{}
     for r in timeline:
         key=r['project'],r['task']
-        first.setdefault(key,r['at'])
         d=r['data']
+        if r['kind']=='estimate':
+            estimates[key]={'pct':d['estimate_pct'],'reason':d['reason'],'at':r['at'],
+                            'basis':'ESTIMATED','source':r['source']}
+            continue
+        if r['kind']=='error_resolution': continue
+        first.setdefault(key,r['at'])
         if r['kind']=='task':
             tasks[key]={**d,'project':r['project'],'task':r['task'],'at':r['at'],'basis':r['basis'],'source':r['source']}
         elif r['kind']=='activity' and r['basis'] in ('MEASURED','REPORTED'):
@@ -198,6 +229,7 @@ def model(c,t=None):
                             'since':origin_at,'wait_s':elapsed(t,origin_at)}
     for key,task in tasks.items():
         task['counters']=counts.get(key,{})
+        if key in estimates: task['estimate']=estimates[key]
         task['freshness']='STALE' if elapsed(t,task['at'])>1800 else 'FRESH'
         task['duration_s']=elapsed(t,task.get('started_at'))
         if task.get('started_at') and task.get('status') in ('DONE','COMPLETED','FAILED'):
@@ -214,7 +246,7 @@ def model(c,t=None):
     return dict(projects=projects,tasks=sorted(tasks.values(),key=lambda x:(x['at'],x['project'],x['task']),reverse=True),
                 blockers=sorted(blockers.values(),key=lambda x:(x['since'],x['task'])),
                 inbox=sorted(inbox.values(),key=lambda x:(x['since'],x['task'])),
-                errors=[row for row in reversed(timeline) if row['kind']=='error'],timeline=list(reversed(timeline)),
+                errors=model_errors(timeline),timeline=list(reversed(timeline)),
                 sync=config_local(c,'sync'),cursor=config_local(c,'cursor'))
 
 def cli(argv=None):

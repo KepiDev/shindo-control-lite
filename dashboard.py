@@ -16,6 +16,7 @@ from sc import ROOT, RECEIPTS, InputError, open_db, moment, now
 from views import read_snapshot, event_change
 from operator_view import add_operator, checkpoint, timeline_events
 from shell import shell_html, shell_handler
+from local_sync import ActiveSnapshot, local_signature
 
 ESTIMATES = {}
 ESTIMATE_LABEL = 'Estimated; not measured.'
@@ -80,6 +81,10 @@ def progress(item):
     basis=item.get('basis')
     if type(num) is int and 0<=num<=100 and basis in ('MEASURED','REPORTED'):
         return num,basis
+    estimate=item.get('estimate') or {}
+    n=estimate.get('pct')
+    if estimate.get('basis')=='ESTIMATED' and type(n) is int and 0<=n<=100:
+        return n,'ESTIMATED'
     return None,'UNKNOWN'
 
 def counts(items):
@@ -182,6 +187,9 @@ def format_progress(r):
     n,b=progress(r)
     if n is None: return '<div class="measure"><span>—</span><small>UNKNOWN</small></div>'
     tip=ESTIMATE_LABEL if b=='ESTIMATED' else 'Подтверждённое значение из квитанции.'
+    if b=='ESTIMATED' and r.get('estimate'):
+        a=r['estimate']
+        tip=f"Оценка, не замер. {a['reason']} · {a['source']} · {clock_label(a['at'])}"
     return f'<div class="measure" title="{esc(tip)}"><strong>{n}%</strong><progress value="{n}" max="100" aria-label="{esc(r.get("title"))}"></progress><small>{b}</small></div>'
 
 def task_card(r,blockers):
@@ -265,14 +273,22 @@ def git_panel(local):
     return out+'</section>'
 
 def error_panel(errors):
-    result='<section class="panel flow"><div class="sectionhead"><h2>Недавние ошибки</h2></div>'
-    for r in errors[:3]:
+    open_errors=[r for r in errors if r.get('state')!='RESOLVED']
+    resolved=[r for r in errors if r.get('state')=='RESOLVED']
+    result='<section class="panel flow"><div class="sectionhead"><h2>Открытые записи об ошибках</h2></div>'
+    for r in open_errors[:3]:
         d=r.get('data',{})
         result+=f'<article class="item"><div class="meta">{esc(clock_label(r.get("at")))} · {esc(d.get("severity"))}</div><h3>{esc(d.get("component"))}</h3><p>{esc(d.get("simple"))}</p>'
         if d.get('next'): result+=f'<p class="sub">Далее: {esc(d["next"])}</p>'
         if d.get('technical') or d.get('excerpt'): result+=f'<details><summary>Санитизированные детали</summary><p>{esc(d.get("technical"))}</p><p>{esc(d.get("excerpt"))}</p></details>'
         result+='</article>'
-    if not errors: result+='<p class="emptytext">Нет записей.</p>'
+    if not open_errors: result+='<p class="emptytext">Открытых записей нет.</p>'
+    if resolved:
+        result+=f'<details data-detail-key="resolved-errors"><summary>Закрытые записи ({len(resolved)})</summary>'
+        for r in resolved[:3]:
+            a=r.get('resolution') or {}
+            result+=f'<p><b>{esc(r["data"].get("simple"))}</b> · {esc(a.get("reason"))} · {esc(clock_label(a.get("at")))}</p>'
+        result+='</details>'
     return result+'</section>'
 
 def _dirty(git):
@@ -385,7 +401,15 @@ def main(argv=None):
     c=open_db(ROOT/'state'/'lite.sqlite')
     read_args=SimpleNamespace(source=RECEIPTS)
     try:
+        modern=not (a.classic or a.mark or a.once)
+        signature=lambda:local_signature(read_args.source,ROOT,c)
+        initial=signature() if modern else None
         ref={'snapshot':add_operator(read_snapshot(c,read_args,force=True),c)}
+        if modern:
+            feed=ActiveSnapshot(ref['snapshot'],lambda:add_operator(read_snapshot(c,read_args),c),signature,initial=initial)
+            def refresh():
+                ref['snapshot']=feed.get()
+            ref['refresh']=refresh
         if a.mark:
             mark=checkpoint(c,ref['snapshot']['operator']['release'])
             print('Local dashboard checkpoint saved:', mark['at'])
@@ -406,7 +430,7 @@ def main(argv=None):
             tick=time.monotonic()+3
             while True:
                 server.handle_request()
-                if time.monotonic()>=tick:
+                if a.classic and time.monotonic()>=tick:
                     ref['snapshot']=add_operator(read_snapshot(c,read_args),c)
                     tick=time.monotonic()+3
     except KeyboardInterrupt:

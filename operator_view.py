@@ -128,10 +128,10 @@ def timeline_events(s,window='all',scope='material',t=None):
         for r in reversed(data):
             d=obj(r.get('data'))
             kind=r.get('kind')
-            if kind not in ('task','blocker','inbox','milestone','error','activity'): continue
+            if kind not in ('task','blocker','inbox','milestone','error','error_resolution','activity','estimate'): continue
             if kind=='activity' and (type(d.get('count')) is not int or d['count']<=0 or r.get('basis') not in ('MEASURED','REPORTED')):
                 continue
-            if kind in ('task','blocker','inbox'):
+            if kind in ('task','blocker','inbox','estimate'):
                 k=(r.get('project'),r.get('task'),kind,d.get('id'))
                 payload={a:b for a,b in d.items() if a not in ('started_at',)}
                 signature=json.dumps(payload,sort_keys=True,ensure_ascii=False)
@@ -164,7 +164,9 @@ def source_health(s,release,t=None):
         'Нужна новая квитанция при изменении этапа, блокировки или следующего действия.')
     add('agents','Наблюдавшиеся агенты','REPORTED',agent,1800,
         'Обновить список из подтверждённого наблюдения; это не живой мониторинг.')
-    add('estimates','Оценки готовности','ESTIMATED',ESTIMATES_AT,3600,
+    estimate_at=max((r['at'] for r in s.get('timeline',[]) if r.get('kind')=='estimate'
+                     and r.get('basis')=='ESTIMATED' and checked_time(r.get('at'))),default=ESTIMATES_AT)
+    add('estimates','Оценки готовности','ESTIMATED',estimate_at,3600,
         'Пересмотреть оценку после проверяемого результата; не использовать как замер.')
     add('git','Локальный Git','MEASURED',local.get('captured_at') if git_available else None,120,
         'Если канал отстал, проверьте доступ к разрешённым локальным рабочим копиям.')

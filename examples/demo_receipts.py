@@ -17,6 +17,9 @@ def main():
         row("demo-decision","review","inbox",dict(id="review-request",reason="[DEMO] Fictional review request",owner="operator",next="Inspect sample update")),
         row("demo-plan","pack","task",dict(title="[DEMO] Prepare sample release",status="PLANNED",dependencies=["review"])),
         row("demo-done","docs","task",dict(title="[DEMO] Write sample docs",status="DONE",owner="demo-agent")),
+        row("demo-estimate","build","estimate",dict(estimate_pct=60,reason="[DEMO] Compilation complete, review pending")) | {"basis":"ESTIMATED"},
+        row("demo-error","build","error",dict(simple="[DEMO] Sample lint failure",severity="WARN")),
+        row("demo-resolved","build","error_resolution",dict(error_source="fictional-demo",error_event_id="demo-error",reason="[DEMO] Fictional lint fix reviewed")),
         row("demo-milestone","docs","milestone",dict(message="[DEMO] Fictional documentation drafted")),
     ]
     arg.output.parent.mkdir(parents=True,exist_ok=True)

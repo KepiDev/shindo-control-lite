@@ -166,8 +166,8 @@ def render(snap,mode,a,ansi=False,selected=-1,interactive=False):
     if mode=='status':
         today=now().astimezone().date()
         completed=sum(r['status'] in {'COMPLETED','DONE'} and moment(r['at']).astimezone().date()==today for r in tasks)
-        critical=sum(r['data'].get('severity')=='CRITICAL' for r in errors)
-        lines.append(f'{len(active)} active · {completed} completed today · {len(blockers)} blockers · {len(inbox)} operator decisions · {critical} recorded critical errors')
+        critical=sum(r['data'].get('severity')=='CRITICAL' and r.get('state')!='RESOLVED' for r in errors)
+        lines.append(f'{len(active)} active · {completed} completed today · {len(blockers)} blockers · {len(inbox)} operator decisions · {critical} open critical error records')
         if local['release']:
             ret=local['release']; lines.append(f"Release Control: {ret['status']} [{ret['freshness']}]")
         lines.append(snap['ingest'])
@@ -202,11 +202,14 @@ def render(snap,mode,a,ansi=False,selected=-1,interactive=False):
                           f"Reason: {r['reason']}",f"Next: {r['next']}",
                           f"Owner: {r['owner']} · Since: {r['since']} · {r['basis']}"))
     elif mode=='errors':
-        rows(errors,lambda r:f"{r['data'].get('severity','UNKNOWN')} {r['project']}/{r['task']} · {r['data']['simple']}")
+        rows(errors,lambda r:f"{r.get('state','OPEN')} {r['data'].get('severity','UNKNOWN')} {r['project']}/{r['task']} · {r['data']['simple']}")
         if errors:
             r=errors[selected] if 0<=selected<len(errors) else errors[0]
             d=r['data']; lines.extend((f"Component: {show(d.get('component'))} · {r['at']} · {r['source']} [{r['basis']}]",
-                                      f"Next: {show(d.get('next'))}"))
+                                      f"{'Historical next' if r.get('state')=='RESOLVED' else 'Next'}: {show(d.get('next'))}"))
+            if r.get('resolution'):
+                x=r['resolution']
+                lines.append(f"Resolved: {x['reason']} · {x['at']} · {x['source']} [{x['basis']}]")
             if a.detail>=1: lines.append('Technical: '+show(d.get('technical')))
             if a.detail>=2: lines.append('Original sanitized excerpt: '+show(d.get('excerpt')))
     elif mode=='logs':
@@ -245,6 +248,8 @@ def render(snap,mode,a,ansi=False,selected=-1,interactive=False):
 
 def event_change(r):
     d=r['data']
+    if r['kind']=='error_resolution': return 'Error resolution receipt: '+d['reason']
+    if r['kind']=='estimate': return f"Estimate {d['estimate_pct']}%: {d['reason']}"
     if d.get('closed'): return 'Closed ' + r['kind'] + ' ' + d['id']
     return show(d.get('last') or d.get('message') or d.get('reason') or d.get('simple') or d.get('title'))
 
