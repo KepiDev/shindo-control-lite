@@ -1,0 +1,12 @@
+/state/
+/inbox/
+/__pycache__/
+**/__pycache__/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.*
+*.log
+
