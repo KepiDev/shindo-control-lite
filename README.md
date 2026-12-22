@@ -79,12 +79,12 @@ Requirements: Python 3.11+ (the standard library only) and a modern browser. Git
 
 ## What the interface shows
 
-- **Overview:** actionable decisions, current recorded work, changes and unknowns. Expand the inspector for context and evidence.
+- **Overview:** work grouped into configurable directions, actionable decisions, recent changes, and a separate observed-agent panel. Expand the inspector for context and evidence.
 - **Processes:** per-task status, reported progress and ownership; stale reports do not mean a currently running process.
 - **Inbox:** open, deferred and resolved decisions. Browser review/snooze markers do not modify execution state or authorize a purchase or release.
 - **Blockers, Errors, Timeline:** inspect the next action, sanitized error summaries, and chronological receipts. The checkpoint helps identify changes since your last review.
 - **Projects:** project identities discovered from validated receipts and optional explicitly configured local repositories.
-- **Resources:** evidence-channel freshness; unavailable provider quota, context windows, and running agents are not invented. The optional release report adapter shows evidence from another system rather than rerunning QA.
+- **Resources:** evidence-channel freshness; one shared Work/Codex quota snapshot may be entered locally, but unknown quota, context windows, and unobserved agents are never invented. The optional release report adapter shows evidence from another system rather than rerunning QA.
 
 ## Connect your own task updates
 
@@ -141,6 +141,43 @@ Use a real absolute path. Git reports commit/branch/dirty status, and selected M
 
 `state/` contains local SQLite data, HTML snapshots and generated Markdown reports (`active-agents.md`, `projects-status.md`); `inbox/` is the input feed. These folders are ignored by Git. Back them up privately if necessary.
 
+## Usage / Использование
+
+### Directions
+The default config contains only fictional sample project selectors. For your workspace, create config/directions.local.json (ignored by Git) with version 1 and 3–5 directions, each with a unique id, title and match list:
+
+```json
+{"v":1,"groups":[
+  {"id":"build","title":"Build","match":["sample-app/build"]},
+  {"id":"review","title":"Review","match":["sample-app/review"]},
+  {"id":"other-work","title":"Other work","match":["another-project/*"]}
+]}
+```
+
+Exact selectors take precedence over a project wildcard. Unmatched tasks stay in the automatic fallback direction. Optional task data.parent_task links a child to an existing task in the same project. Invalid config falls back safely; validate with:
+
+```powershell
+python -B workspace_data.py validate-directions
+```
+
+### Observed agents and shared quota
+An observed agent is an explicit task receipt with project "observed-agents". Optional data.work_project and data.work_task associate it with actual work IDs; the task ID is never inferred from a title. Running/waiting counts only include fresh measured/reported observations less than 30 minutes old; stale and unknown observations remain visibly separate. This does not discover live agents or poll a provider.
+
+Record a shared Work/Codex usage snapshot only if you have actually observed it. Replace the placeholder timestamp/percentage with real evidence; omit unavailable windows or reset dates.
+
+```powershell
+python -B workspace_data.py quota --at "<actual UTC timestamp>" --five-hour <observed percent> --source codex-usage --basis REPORTED
+```
+
+Optional --weekly, --five-reset and --weekly-reset record other independently observed values. This stores only the snapshot in ignored state/work-quota.json, not account/session information. Missing values are unknown, old snapshots are stale after 30 minutes, and passing a reset time does not invent a refreshed balance.
+
+### Кратко по-русски
+1. Windows: запустите dashboard.cmd; консоль: sc.cmd status. Linux/macOS: python3 -B dashboard.py / python3 -B sc.py status.
+2. Для примера в новой папке запустите python -B examples/demo_receipts.py --output inbox/receipts.jsonl. Это вымышленные данные, не текущие процессы.
+3. Подключайте только свои явно выбранные репозитории через SHINDO_PROJECTS и добавляйте структурированные JSONL-отчёты в локальный inbox.
+4. Группы работы задаются в config/directions.local.json; родитель задачи указывается через parent_task. Блок наблюдаемых агентов показывает подтверждённые отчёты, а не угадывает количество работающих процессов.
+5. Общий лимит Work/Codex записывается только вручную из фактически наблюдавшихся значений командой workspace_data.py quota. Неизвестные/устаревшие данные отмечены явно. Реальные конфигурации, квоты и отчёты не публикуются.
+
 ## Security and limits
 
 - Loopback-only: the built-in HTTP server is intended for a trusted local machine, not the public internet. No authentication or multi-user access control is supplied. Do not expose it through a proxy, tunnel or public network.
@@ -159,6 +196,3 @@ Tests cover validation, duplicate handling, atomic imports, concurrent SQLite wr
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-
-

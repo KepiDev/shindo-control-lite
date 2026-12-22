@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "groups": [
+    {"id": "development", "title": "Разработка", "match": ["demo-local/build", "sample-app/*"]},
+    {"id": "review", "title": "Проверка", "match": ["demo-local/review", "demo-local/pack"]},
+    {"id": "documentation", "title": "Документация", "match": ["demo-local/docs", "shindo-control-lite/*"]}
+  ]
+}

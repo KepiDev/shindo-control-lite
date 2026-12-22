@@ -39,7 +39,7 @@ const fresh=(v,limit)=>staleAge(v)<=limit;
 const storeKey='shindo.shell.v1';
 let saved={}; try{saved=JSON.parse(localStorage.getItem(storeKey)||'{}')||{}}catch{}
 const state={view:'overview',tab:'open',project:'',filter:'',sort:'priority',timelineWindow:'all',timelineScope:'material',
-  collapsed:{completed:true},compact:false,slim:false,selected:null,inspector:false,inboxPanel:true,simple:true,notify:{},...saved};
+  collapsed:{completed:true},compact:false,slim:false,selected:null,inspector:false,inboxPanel:true,simple:true,notify:{},agentOverview:'current',agentResource:'all',directionFilters:{},...saved};
 if(typeof saved.simple==='undefined'){state.selected=null;state.inspector=false;}
 if(!Object.hasOwn(views,state.view))state.view='overview';
 state.notify=state.notify&&typeof state.notify==='object'?state.notify:{};
@@ -155,6 +155,7 @@ function overview(){
  const history=material(data.timeline||[]).slice(0,5);
  return heading('Контроль задач','Короткий срез по реальным квитанциям и локальному Release Control.',simpleMode())+
  '<div class="kpis">'+all.map(([l,n,g])=>'<button type="button" class="metric" data-go="filter:'+g+'"><small>'+l+'</small><b>'+n+'</b></button>').join('')+'</div>'+
+ quotaCard()+agentPanel()+
  '<div class="overview-grid"><section><div class="box-head"><h2>Последние события</h2>'+button('Хронология','view:timeline','', 'plain-link')+'</div>'+
  (history.length?history.map(eventRow).join(''):empty('Событий пока нет'))+'</section><section><div class="box-head"><h2>Требуют внимания</h2>'+button('Открыть Inbox','view:inbox','', 'plain-link')+'</div>'+
  (actions.length?actions.map(decisionRow).join(''):'<div class="notice"><strong>Нет срочных решений</strong><br><span>Отложенные и решённые записи остаются в Inbox.</span></div>')+
@@ -231,25 +232,64 @@ function timeline(){
  (state.timelineWindow==='since'&&!op.checkpoint?'<p class="notice">Отметка ещё не сохранена: <code>dashboard.cmd --mark</code>.</p>':'')+
  (rows.length?rows.map(eventRow).join(''):empty('Нет событий в этом периоде'));
 }
-function agentRows(){
- const agents=taskList().filter(t=>t.project==='observed-agents');
- const grouped=[
-   ['Свежие RUNNING',agents.filter(t=>t.status==='RUNNING'&&certain(t))],
-   ['Ожидание',agents.filter(t=>['WAITING','BLOCKED'].includes(t.status)&&certain(t))],
-   ['История завершённых',agents.filter(t=>['DONE','COMPLETED'].includes(t.status))],
-   ['Устарели или не подтверждены',agents.filter(t=>!['DONE','COMPLETED'].includes(t.status)
-       &&!(certain(t)&&['RUNNING','WAITING','BLOCKED'].includes(t.status)))]
- ];
- return grouped.map(([name,rows])=>'<p class="secondary" style="margin-top:12px">'+e(name)+' · '+rows.length+'</p>'+
-   rows.map(t=>selectButton(taskId(t),'listrow',dot(certain(t)&&t.status==='RUNNING'?'work':'')+
-    '<span><strong>'+e(t.title)+'</strong><p>'+e(badges[t.status]||t.status)+
-    (certain(t)?' · подтверждено квитанцией':' · последнее наблюдение, не активность')+'</p></span><span class="minor">'+localAt(t.at)+'</span>')).join('')).join('');
+const agentLabels={running:'Работают',waiting:'Ждут',completed:'Завершили',stale:'Устарели',unknown:'Неизвестно'};
+const agentNotes={running:'Работа подтверждена',waiting:'Ожидание подтверждено',completed:'Завершено по отчёту',stale:'Устаревший статус',unknown:'Статус не подтверждён'};
+function agentRowsNow(){
+ const a=data.agent_activity||{}, limit=(a.max_age_s||1800)*1000;
+ return (a.rows||[]).map(r=>['running','waiting'].includes(r.group)&&!fresh(r.at,limit)?
+  {...r,group:'stale',freshness:'STALE'}:r);
+}
+function agentAge(at){
+ const n=staleAge(at);
+ if(!Number.isFinite(n))return 'время неизвестно';
+ const m=Math.floor(n/60000);
+ return m<1?'только что':m<60?m+' мин назад':m<1440?Math.floor(m/60)+' ч назад':Math.floor(m/1440)+' д назад';
+}
+function agentBasis(r){
+ return {REPORTED:'по отчёту',MEASURED:'по измеренному сигналу',ESTIMATED:'оценка, не сигнал'}[r.basis]||'без подтверждения';
+}
+function agentLink(r){
+ return r.work_project&&r.work_task?product().find(t=>t.project===r.work_project&&t.task===r.work_task):null;
+}
+function agentRow(r){
+ const linked=agentLink(r);
+ const work=r.work_project?projectName(r.work_project)+(r.work_task?' · '+(linked?plainName(linked):r.work_task):''):'';
+ const context=[work,r.stage||r.activity_last||r.last].filter(Boolean).join(' · ');
+ return selectButton(taskId(r),'agent-row listrow',
+  '<span class="agent-mark '+e(r.group)+'">'+ico(({running:'work',waiting:'wait',completed:'check',stale:'time'})[r.group]||'blank')+'</span>'+
+  '<span class="agent-task"><strong>'+text(r.title||r.task)+'</strong><p>'+text(context,'Этап и задача не указаны в отчёте')+'</p>'+
+   '<small>'+text(r.source,'источник не указан')+' · '+e(agentBasis(r))+'</small></span>'+
+  '<span class="agent-meta"><time datetime="'+e(r.at||'')+'" title="'+e(r.at||'')+'">'+e(agentAge(r.at))+'</time>'+
+   '<small>'+e(agentNotes[r.group])+'</small></span>');
+}
+function agentPanel(full=false){
+ const rows=agentRowsNow(), f=full?state.agentResource:state.agentOverview;
+ const counts=Object.fromEntries(Object.keys(agentLabels).map(k=>[k,rows.filter(r=>r.group===k).length]));
+ const current=rows.filter(r=>r.group==='running').concat(rows.filter(r=>r.group==='waiting'));
+ const view=f==='current'?current:f==='all'?rows:rows.filter(r=>r.group===f);
+ const length=full?view.length:Math.min(view.length,5);
+ const last=data.agent_activity?.at;
+ const empty=!rows.length?'Нет агентских отчётов. Сколько агентов реально работает, неизвестно.':
+   f==='current'?'Нет свежих сообщений о работе или ожидании. Устаревшие записи не считаются активными.':'В этой категории нет записей.';
+ const scope=full?'resources':'overview';
+ const filter=(key,label,count)=>'<button type="button" class="agent-filter" data-go="agent:'+scope+':'+key+
+  '" aria-pressed="'+(f===key)+'">'+(count===null?'':'<b data-count="'+e(key)+'">'+count+'</b>')+
+  '<span>'+e(label)+'</span></button>';
+ return '<section class="agent-card" id="agent-activity" aria-labelledby="agents-title">'+
+  '<div class="agent-head"><div><h2 id="agents-title">Работа агентов</h2><p>Подтверждено последним отчётом или сигналом. Это не полный live-список.</p></div>'+
+  (full?'':button('Все записи','agent:resources:all','arrow','plain-link'))+'</div>'+
+  '<div class="agent-filters" aria-label="Статус агентов">'+
+  Object.entries(agentLabels).map(([k,label])=>filter(k,label,counts[k])).join('')+'</div>'+
+  '<div class="agent-controls">'+filter(full?'all':'current',full?'Все категории':'Работа и ожидание',null)+
+  '<span>Последний подтверждённый сигнал: '+(last?localAt(last)+' · '+e(agentAge(last)):'не поступал')+'</span></div>'+
+  (view.length?'<div class="agent-list">'+view.slice(0,length).map(agentRow).join('')+'</div>':'<p class="agent-empty">'+e(empty)+'</p>')+
+  (view.length>length?button('Показать ещё '+(view.length-length),'agent:resources:'+f,'arrow','plain-link'):'')+
+  (full?'<p class="agent-empty">После 30 минут работа и ожидание переходят в «Устарели». Завершения остаются в истории. Покрытие провайдеров неизвестно.</p>':'')+'</section>';
 }
 function resources(){
  return heading('Ресурсы','Достоверность и свежесть отдельно для каждого источника.')+
  '<div class="box-head"><h2>Каналы данных</h2></div>'+ (data.operator?.channels||[]).map(c=>'<div class="stack-row"><div class="topline"><b>'+e(c.name)+'</b><span>'+badge(c.health,c.health==='FRESH'?'good':c.health==='STALE'?'amber':'')+'</span></div><p>'+e(c.need)+'</p><div class="meta">'+e(c.basis)+' · '+localAt(c.at)+'</div></div>').join('')+
- '<div class="box-head" style="margin-top:16px"><h2>Наблюдавшиеся агенты</h2></div>'+
- '<p class="secondary">Только подтверждённые наблюдения; полный перечень и API провайдера UNKNOWN. Сводка: state/active-agents.md.</p>'+agentRows();
+  agentPanel(true);
 }
 function projects(){
  const r=data.operator?.release||{};
@@ -350,23 +390,110 @@ function updatesStrip(){
     return selectButton(eventId(r),'easy-row listrow',dot('')+'<span><span class="easy-meta">'+e(projectName(r.project))+'</span><strong>'+e(title)+'</strong><p>'+e(label)+'</p></span><span class="ease-right">'+e(when(r.at))+'</span>');
   }).join('')+'</section>':'';
 }
+const boardLabels={running:'В работе',waiting:'Ждут',completed:'Готово',unknown:'Неясно',planned:'Не начато'};
+const quotaClock=(q)=>q?.at?localAt(q.at)+' · '+agentAge(q.at):'нет снимка';
+function quotaCard(){
+ const q=data.workspace?.quota||{};
+ function period(key,label){
+   const w=q.windows?.[key]||{}, n=w.remaining_pct;
+   const good=w.state==='FRESH'&&Number.isInteger(n)&&fresh(q.at,1800000)&&
+     (!w.reset_at||Date.parse(w.reset_at)>Date.now());
+   const resetPassed=w.reset_at&&Date.parse(w.reset_at)<=Date.now();
+   return '<div class="quota-window" data-window="'+key+'"><span>'+label+'</span>'+
+     '<b data-quota-current="'+key+'">'+(good?n+'%':'—')+'</b>'+
+     '<small>'+(good?'Осталось':Number.isInteger(n)?'Последний снимок: '+n+'%':'Остаток неизвестен')+'</small>'+
+     '<small>'+(!w.reset_at?'Сброс неизвестен':resetPassed?'Время сброса прошло; остаток не проверен':'Сброс: '+localAt(w.reset_at))+'</small></div>';
+ }
+ return '<section class="quota-card" id="work-quota" aria-labelledby="quota-title"><div class="quota-title"><h2 id="quota-title">Общий лимит Work / Codex</h2>'+
+   '<p>Один пул, не расходы отдельных агентов.</p></div><div class="quota-windows">'+period('five_hour','5 часов')+
+   period('weekly','Неделя')+'</div><p class="quota-meta">'+
+   (q.state==='INVALID_FILE'?'Файл снимка не принят.':q.at?'Снимок '+e(quotaClock(q))+' · '+text(q.source)+' · '+text(q.basis):'Локальный снимок ещё не записан.')+'</p></section>';
+}
+function boardTaskStatus(t){
+ if(!['MEASURED','REPORTED'].includes(t.basis))return 'unknown';
+ if(t.status==='RUNNING')return certain(t)?'running':'unknown';
+ if(['DONE','COMPLETED'].includes(t.status))return 'completed';
+ if(['WAITING','BLOCKED','FAILED'].includes(t.status))return certain(t)?'waiting':'unknown';
+ return t.status==='PLANNED'?'planned':'unknown';
+}
+function boardRow(t,sub=false){
+ const k=boardTaskStatus(t);
+ const summary=t.activity_last||t.stage||t.last;
+ const basis=({REPORTED:'по отчёту',MEASURED:'по измеренному сигналу',ESTIMATED:'оценка'})[t.basis]||'без подтверждения';
+ return selectButton(taskId(t),'direction-task listrow'+(sub?' subtask':''),
+  '<span class="direction-dot">'+(sub?'↳':dot(k))+'</span><span class="direction-name"><strong>'+e(plainName(t))+
+  '</strong><p>'+text(summary,'Этап не указан')+'</p>'+
+  (t.next?'<p class="direction-next">Дальше: '+e(t.next)+'</p>':'')+
+  '<small>'+text(t.source,'источник не указан')+' · '+e(basis)+' · '+e(agentAge(t.at))+'</small></span>'+
+  '<span class="direction-state">'+e(boardLabels[k])+'</span>');
+}
+function boardNow(){
+ const running=agentRowsNow().filter(a=>a.group==='running');
+ const agent=running.find(a=>agentLink(a))||running[0];
+ const task=agent?agentLink(agent):product().find(t=>boardTaskStatus(t)==='running');
+ const signal=agent||task;
+ if(!signal)return '<div class="workspace-now empty-now"><b>Сейчас</b><span>Нет свежего подтверждения активной работы.</span></div>';
+ const title=task?plainName(task):signal.title||signal.task;
+ const step=agent?.stage||task?.stage||agent?.activity_last||agent?.last||task?.activity_last||task?.last;
+ const next=agent?.next||task?.next;
+ return '<section class="workspace-now" aria-labelledby="workspace-now-title"><h2 id="workspace-now-title">Сейчас в работе</h2>'+
+   '<button type="button" class="workspace-live listrow" data-go="select:'+e(taskId(signal))+'">'+dot('running')+'<span><strong>'+e(title)+'</strong><p>'+
+   (agent&&task?e(agent.title||agent.task)+' · ':'')+text(step,'Этап не указан')+'</p>'+
+   '<p class="direction-next">Дальше: '+text(next,'не указано')+'</p></span><span class="workspace-now-age"><small>'+
+   text(signal.source,'источник не указан')+'</small><small>'+e(agentAge(signal.at))+'</small></span></button></section>';
+}
+function board(){
+ const workspace=data.workspace||{};
+ const groups=workspace.directions||[];
+ const tasks=product(), byWork=new Map(tasks.map(t=>[t.project+'/'+t.task,t]));
+ const byAgent=new Map(agentRowsNow().map(t=>[t.task,t]));
+ const rows=groups.map(g=>({
+   ...g,tasks:g.tasks.map(x=>({record:byWork.get(x.project+'/'+x.task),parent:x.parent})).filter(x=>x.record),
+   agents:g.agents.map(id=>byAgent.get(id)).filter(Boolean)
+ }));
+ const firstOpen=(rows.find(g=>g.agents.some(a=>a.group==='running')||g.tasks.some(t=>boardTaskStatus(t.record)==='running'))||
+   rows.find(g=>g.tasks.length||g.agents.length))?.id;
+ function group(g){
+   const counts=Object.fromEntries(Object.keys(boardLabels).map(k=>[k,g.tasks.filter(x=>boardTaskStatus(x.record)===k).length]));
+   const agents=g.agents.slice().sort((a,b)=>['running','waiting','completed','stale','unknown'].indexOf(a.group)-['running','waiting','completed','stale','unknown'].indexOf(b.group));
+   const ar=agents.filter(x=>x.group==='running').length, ac=agents.filter(x=>x.group==='completed').length;
+   const lead=agents.find(x=>x.group==='running')||g.tasks.find(x=>boardTaskStatus(x.record)==='running')?.record;
+   const opened=Object.hasOwn(state.collapsed,'dir.'+g.id)?!state.collapsed['dir.'+g.id]:g.id===firstOpen;
+   const filter=state.directionFilters?.[g.id]||'all';
+   const displayed=g.tasks.filter(x=>filter==='all'||boardTaskStatus(x.record)===filter);
+   const id=x=>x.record.project+'/'+x.record.task;
+   const selected=new Set(displayed.map(id));
+   const roots=displayed.filter(x=>!x.parent||!selected.has(x.record.project+'/'+x.parent));
+   const children=new Map();
+   for(const x of displayed)if(x.parent){const key=x.record.project+'/'+x.parent;
+     children.set(key,[...(children.get(key)||[]),x]);}
+   const prefs=['all','running','waiting','completed','unknown','planned'].filter(k=>k==='all'||counts[k]||filter===k);
+   const tabs=prefs.map(k=>'<button type="button" class="direction-filter" data-go="direction:'+e(g.id)+':'+k+
+    '" aria-pressed="'+(k===filter)+'">'+(k==='all'?'Все задачи':e(boardLabels[k]))+'</button>').join('');
+   return '<details class="direction" data-group="dir.'+e(g.id)+'" '+(opened?'open':'')+'><summary id="dir-head-'+e(g.id)+'" aria-label="'+e(g.title)+'">'+
+    ico('chevron')+'<span class="direction-title"><strong>'+e(g.title)+'</strong><small>'+
+    (lead?'Сейчас: '+e(lead.stage||lead.activity_last||lead.title||lead.task):'Нет подтверждённой работы сейчас')+'</small></span>'+
+    '<span class="direction-summary"><span><b>'+counts.running+'</b> в работе · <b>'+counts.waiting+'</b> ждут · <b>'+counts.completed+'</b> готово</span>'+
+    '<small>'+(agents.length?'Агенты: '+ar+' работают · '+ac+' завершили':'Нет привязанных сигналов агентов')+'</small></span></summary>'+
+    '<div class="direction-content"><div class="direction-tabs" aria-label="Фильтр задач">'+tabs+'</div>'+
+    (displayed.length?roots.map(x=>boardRow(x.record,Boolean(x.parent))+(children.get(id(x))||[]).map(c=>boardRow(c.record,true)).join('')).join(''):'<p class="direction-empty">В этом срезе нет задач.</p>')+
+    (agents.length?'<h3 class="direction-agents-title">Агенты по отчётам</h3>'+agents.slice(0,8).map(agentRow).join('')+
+      (agents.length>8?button('Все наблюдения','agent:resources:all','arrow','btn'):''):'')+'</div></details>';
+ }
+ return '<section class="direction-board" id="directions-board" aria-labelledby="directions-title"><div class="direction-heading"><div><h2 id="directions-title">Направления</h2>'+
+   '<p>Откройте направление, чтобы увидеть задачи, исполнителей и следующий шаг.</p></div><div class="direction-links">'+
+   button('Все задачи','view:processes','list','plain-link')+button('Все агенты','agent:resources:all','resource','plain-link')+'</div></div>'+
+   (String(workspace.direction_input||'').startsWith('INVALID')?'<p class="notice">Настройка направлений не принята; показана безопасная группировка.</p>':'')+
+   rows.map(group).join('')+'</section>';
+}
 function beginnerOverview(){
- const active=product().filter(t=>t.status==='RUNNING'&&certain(t));
- const waiting=product().filter(t=>!relatedOpen(t)&&['waiting','blocked','planned'].includes(classify(t)));
- const done=product().filter(t=>classify(t)==='completed');
  const r=data.operator?.release||{};
  return '<div class="easy-page">'+heading('Главное сейчас','Что идёт, где нужен ваш ответ и чего мы ждём.',simpleMode())+
-  actionStrip()+
-  '<div class="easy-summary">'+
-  '<button class="metric" data-go="filter:running"><small>Сейчас</small><b>'+active.length+'</b></button>'+
-  '<button class="metric" data-go="filter:waiting"><small>Ждём внешнее</small><b>'+waiting.length+'</b></button>'+
-  '<button class="metric" data-go="filter:completed"><small>Готово</small><b>'+done.length+'</b></button></div>'+
-  (active.length?'<section class="easy-section"><div class="easy-heading"><h2>Сейчас в работе</h2></div>'+active.slice(0,3).map(beginnerRow).join('')+'</section>':
-   '<p class="easy-empty">Сейчас нет подтверждённых задач в работе. Решения выше остаются заметными.</p>')+
-  updatesStrip()+
+  (decisionCount()?actionStrip():'')+boardNow()+quotaCard()+board()+
   '<button type="button" class="releasebar" data-go="release"><span><small>Проверки перед выпуском</small><br><b>'+
    e(r.decision==='NO-GO'?'Выпуск пока не готов':r.decision==='GO'?'Можно выпускать':'Готовность не подтверждена')+'</b></span>'+ico('arrow')+'</button></div>';
 }
+
 function simpleGroup(name,rows,emptyText,collapse=false){
  const show=rows.length?rows.map(beginnerRow).join(''):'<p class="easy-empty">'+e(emptyText)+'</p>';
  if(collapse)return '<details class="group easy-complete" data-group="completed" '+(state.collapsed.completed?'':'open')+'><summary>'+ico('chevron')+'<b>'+e(name)+'</b><span class="n">'+rows.length+'</span></summary>'+show+'</details>';
@@ -398,6 +525,23 @@ function inspectHead(title){
 const section=(label,content)=>'<section class="d-section"><h3>'+e(label)+'</h3>'+content+'</section>';
 const fact=(name,value)=>'<dt>'+e(name)+'</dt><dd>'+value+'</dd>';
 const controls=(...buttons)=>'<div class="toolrow">'+buttons.join('')+'</div>';
+function agentInspector(t){
+ const r=agentRowsNow().find(row=>row.task===t.task);
+ if(!r)return inspectHead('Агент')+'<div class="pane-content">'+empty('Нет наблюдения')+'</div>';
+ const linked=agentLink(r);
+ return inspectHead('Агент')+'<div class="pane-content"><h2>'+e(r.title||r.task)+'</h2>'+
+  '<p class="subhead">'+badge(agentNotes[r.group]||'Статус не подтверждён',r.group==='running'?'good':'')+' · '+text(r.status)+'</p>'+
+  '<dl class="facts">'+fact('Проект',r.work_project?e(projectName(r.work_project)):'Не связан в отчёте')+
+  fact('Задача',linked?e(plainName(linked)):text(r.work_task,'Не связана в отчёте'))+
+  fact('Этап',text(r.stage))+fact('Модель',text(r.model))+fact('Сигнал',localAt(r.at)+' · '+e(agentAge(r.at)))+
+  fact('Источник',text(r.source))+fact('Основание',e(agentBasis(r))+' · '+text(r.basis))+
+  fact('Свежесть',e({FRESH:'Свежее наблюдение',STALE:'Устарело',UNKNOWN:'Неизвестно'}[r.freshness]||'Неизвестно'))+'</dl>'+
+  section('Последнее действие','<p>'+text(r.activity_last||r.last,'Нет отдельной записи о последнем действии')+'</p>'+
+  (r.activity_last?'<p><small>'+text(r.activity_source,'')+' · '+text(r.activity_basis,'')+' · '+localAt(r.activity_at)+'</small></p>':''))+
+  section('Следующий шаг','<p>'+text(r.next,'Следующий шаг не указан в отчёте')+'</p>')+
+  (linked?section('Связанная работа',button('Открыть задачу','task:'+taskId(linked),'arrow')):'')+
+  '<p class="localnote">Показан последний сигнал, а не наблюдение процесса в реальном времени.</p></div>';
+}
 function taskInspector(t){
  const b=blocked(t), p=progress(t), deps=t.dependencies||[], events=(data.timeline||[]).filter(r=>related(r,t)).slice(0,7);
  const errors=(data.errors||[]).filter(r=>related(r,t)).slice(0,4);
@@ -474,7 +618,7 @@ function releaseInspector(){
 function inspectorBody(){
  if(state.selected==='release')return releaseInspector();
  if(state.selected?.startsWith('p:')&&projectIds().includes(state.selected.slice(2)))return projectInspector(state.selected.slice(2));
- const t=currentTask(); if(t)return taskInspector(t);
+ const t=currentTask(); if(t)return t.project==='observed-agents'?agentInspector(t):taskInspector(t);
  const d=currentDecision();if(d)return decisionInspector(d);
  const r=currentError();if(r)return errorInspector(r);
  const v=currentEvent();if(v)return eventInspector(v);
@@ -547,7 +691,19 @@ function closeInspector(){
  state.inspector=false;state.selected=null;if(state.view==='inbox')state.inboxPanel=false;save();draw({detail:true}); main.focus({preventScroll:true});
 }
 function command(action){
- if(action.startsWith('view:')){const v=action.slice(5);if(Object.hasOwn(views,v))route(v);return;}
+  const dp=action.match(/^direction:([a-z0-9][a-z0-9_.-]{0,63}):(all|running|waiting|completed|unknown|planned)$/);
+ if(dp){
+  state.directionFilters={...state.directionFilters,[dp[1]]:dp[2]};
+  state.collapsed['dir.'+dp[1]]=false;save();draw();return;
+ }
+ const ap=action.match(/^agent:(overview|resources):(current|all|running|waiting|completed|stale|unknown)$/);
+  if(ap){
+   state[ap[1]==='overview'?'agentOverview':'agentResource']=ap[2];
+   if(state.view!==ap[1]){route(ap[1]);$('agent-activity')?.scrollIntoView({block:'nearest'});}
+   else{save();draw();}
+   return;
+  }
+  if(action.startsWith('view:')){const v=action.slice(5);if(Object.hasOwn(views,v))route(v);return;}
  if(action.startsWith('filter:')){state.filter=action.slice(7);state.project='';route('processes');return;}
  if(action.startsWith('tab:')){state.tab=action.slice(4);state.selected=null;state.inspector=false;save();draw({reset:true,detail:true});return;}
  if(action.startsWith('task:')){pick(action.slice(5),{jump:true});return;}
@@ -596,7 +752,7 @@ async function sync(force=false){
   if(arrivals.length)incoming=[...arrivals,...incoming].slice(0,20);
   data=next;syncState='';lastPoll=new Date().toISOString();freshSeq++;
   app.dataset.refreshSequence=String(freshSeq);draw();
- }catch{syncState='Нет связи';topbar(false);footer();}
+}catch{syncState='Нет связи';if(['overview','resources'].includes(state.view)&&!editing())draw();else{topbar(false);footer();}}
  finally{busy=false;}
 }
 document.addEventListener('click',ev=>{

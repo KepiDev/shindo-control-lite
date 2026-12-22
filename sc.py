@@ -13,7 +13,7 @@ RECEIPTS = ROOT/'inbox'/'receipts.jsonl'
 STATUS = set('RUNNING WAITING BLOCKED DONE FAILED COMPLETED PLANNED UNKNOWN'.split())
 BASIS = {'MEASURED','REPORTED','ESTIMATED','UNKNOWN'}
 FIELDS = {
-    'task': set('title status owner model pct progress_verified stage last next started_at dependencies result'.split()),
+    'task': set('title status owner model pct progress_verified stage last next started_at dependencies result work_project work_task parent_task'.split()),
     'activity': {'metric','count','message','result'},
     'blocker': {'id','reason','owner','next','closed'},
     'inbox': {'id','reason','owner','next','closed','outcome','deferred'},
@@ -71,6 +71,16 @@ def validate(r):
               'error':('simple',),'milestone':('message',)}
     if any(k not in d for k in required[kind]):
         raise InputError('missing event field')
+    if {'work_project','work_task'} & d.keys():
+        if kind!='task' or r['project']!='observed-agents' or 'work_project' not in d:
+            raise InputError('agent work links require an observed-agent task and work_project')
+        if any(not isinstance(d[k],str) or not KEY.fullmatch(d[k]) for k in ('work_project','work_task') if k in d):
+            raise InputError('invalid agent work link ID')
+        if d['work_project']=='observed-agents':
+            raise InputError('agent work links must identify a product project')
+    if 'parent_task' in d and (kind!='task' or r['project']=='observed-agents' or
+          not isinstance(d['parent_task'],str) or not KEY.fullmatch(d['parent_task']) or d['parent_task']==r['task']):
+        raise InputError('parent_task must be a different task in the same product project')
     if kind=='task' and (not isinstance(d['status'],str) or d['status'] not in STATUS):
         raise InputError('invalid task status')
     if kind in ('blocker','inbox'):

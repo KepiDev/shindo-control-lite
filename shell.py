@@ -5,6 +5,8 @@ import json
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlsplit
+from agent_activity import project as observed_activity
+from workspace_data import directions, load_quota, project_board
 
 ROOT = Path(__file__).resolve().parent
 CSS_FILE = ROOT/'shell.css'
@@ -12,6 +14,10 @@ JS_FILE = ROOT/'shell.js'
 
 def payload(snapshot):
     s=dict(snapshot)
+    s['agent_activity']=observed_activity(s.get('tasks', []))
+    groups, health = directions()
+    s['workspace'] = {"directions": project_board(s.get('tasks', []),s['agent_activity']['rows'],groups),
+                      "direction_input": health, "quota": load_quota()}
     history=[r for r in s.get('timeline', []) if r.get('kind')=='inbox']
     rows={}
     for r in reversed(history):

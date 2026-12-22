@@ -10,3 +10,6 @@
 .env.*
 *.log
 
+
+# User-local configuration (never publish)
+/config/directions.local.json
